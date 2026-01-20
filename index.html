@@ -165,6 +165,8 @@
         const svg = target.querySelector("svg");
         if (svg) {
           svg.classList.add("neon-svg");
+          setupZoomPan(svg, target);
+          prepareAnimation(svg);
         }
         setStatus("Rendered.");
       } catch (err) {
@@ -178,6 +180,546 @@
       render();
     }
 
+    // Zoom and Pan functionality
+    let currentZoom = 1;
+    let currentPanX = 0;
+    let currentPanY = 0;
+    let isDragging = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let panStartX = 0;
+    let panStartY = 0;
+
+    function setupZoomPan(svg, container) {
+      // Reset zoom/pan state
+      currentZoom = 1;
+      currentPanX = 0;
+      currentPanY = 0;
+      updateTransform(svg);
+
+      // Make container relative for positioning
+      container.style.position = "relative";
+      container.style.overflow = "hidden";
+      container.style.cursor = "grab";
+
+      // Mouse wheel zoom
+      container.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        const delta = e.deltaY > 0 ? 0.9 : 1.1;
+        const rect = container.getBoundingClientRect();
+        const mouseX = e.clientX - rect.left;
+        const mouseY = e.clientY - rect.top;
+        
+        const zoomBefore = currentZoom;
+        currentZoom = Math.max(0.25, Math.min(5, currentZoom * delta));
+        
+        // Zoom towards mouse position
+        const zoomChange = currentZoom / zoomBefore;
+        const svgRect = svg.getBoundingClientRect();
+        const containerRect = container.getBoundingClientRect();
+        const svgX = svgRect.left - containerRect.left;
+        const svgY = svgRect.top - containerRect.top;
+        
+        currentPanX = mouseX - (mouseX - currentPanX) * zoomChange;
+        currentPanY = mouseY - (mouseY - currentPanY) * zoomChange;
+        
+        updateTransform(svg);
+        updateZoomDisplay();
+      }, { passive: false });
+
+      // Drag to pan
+      container.addEventListener("mousedown", (e) => {
+        if (e.button === 0) { // Left mouse button
+          isDragging = true;
+          container.style.cursor = "grabbing";
+          dragStartX = e.clientX;
+          dragStartY = e.clientY;
+          panStartX = currentPanX;
+          panStartY = currentPanY;
+        }
+      });
+
+      container.addEventListener("mousemove", (e) => {
+        if (isDragging) {
+          const dx = e.clientX - dragStartX;
+          const dy = e.clientY - dragStartY;
+          currentPanX = panStartX + dx;
+          currentPanY = panStartY + dy;
+          updateTransform(svg);
+        }
+      });
+
+      container.addEventListener("mouseup", () => {
+        if (isDragging) {
+          isDragging = false;
+          container.style.cursor = "grab";
+        }
+      });
+
+      container.addEventListener("mouseleave", () => {
+        if (isDragging) {
+          isDragging = false;
+          container.style.cursor = "grab";
+        }
+      });
+
+      // Touch support for mobile
+      let touchStartDistance = 0;
+      let touchStartZoom = 1;
+      let touchStartPanX = 0;
+      let touchStartPanY = 0;
+
+      container.addEventListener("touchstart", (e) => {
+        if (e.touches.length === 1) {
+          isDragging = true;
+          const touch = e.touches[0];
+          dragStartX = touch.clientX;
+          dragStartY = touch.clientY;
+          panStartX = currentPanX;
+          panStartY = currentPanY;
+        } else if (e.touches.length === 2) {
+          const touch1 = e.touches[0];
+          const touch2 = e.touches[1];
+          touchStartDistance = Math.hypot(touch2.clientX - touch1.clientX, touch2.clientY - touch1.clientY);
+          touchStartZoom = currentZoom;
+          touchStartPanX = currentPanX;
+          touchStartPanY = currentPanY;
+        }
+      }, { passive: false });
+
+      container.addEventListener("touchmove", (e) => {
+        e.preventDefault();
+        if (e.touches.length === 1 && isDragging) {
+          const touch = e.touches[0];
+          const dx = touch.clientX - dragStartX;
+          const dy = touch.clientY - dragStartY;
+          currentPanX = panStartX + dx;
+          currentPanY = panStartY + dy;
+          updateTransform(svg);
+        } else if (e.touches.length === 2) {
+          const touch1 = e.touches[0];
+          const touch2 = e.touches[1];
+          const distance = Math.hypot(touch2.clientX - touch1.clientX, touch2.clientY - touch1.clientY);
+          const zoomChange = distance / touchStartDistance;
+          currentZoom = Math.max(0.25, Math.min(5, touchStartZoom * zoomChange));
+          updateTransform(svg);
+          updateZoomDisplay();
+        }
+      }, { passive: false });
+
+      container.addEventListener("touchend", () => {
+        isDragging = false;
+      });
+    }
+
+    function updateTransform(svg) {
+      svg.style.transform = `translate(${currentPanX}px, ${currentPanY}px) scale(${currentZoom})`;
+      svg.style.transformOrigin = "0 0";
+    }
+
+    function updateZoomDisplay() {
+      const zoomDisplay = $("#zoom-display");
+      if (zoomDisplay) {
+        zoomDisplay.textContent = `${Math.round(currentZoom * 100)}%`;
+      }
+    }
+
+    function zoomIn() {
+      currentZoom = Math.min(5, currentZoom * 1.2);
+      updateTransform($("#target").querySelector("svg"));
+      updateZoomDisplay();
+    }
+
+    function zoomOut() {
+      currentZoom = Math.max(0.25, currentZoom / 1.2);
+      updateTransform($("#target").querySelector("svg"));
+      updateZoomDisplay();
+    }
+
+    function resetZoom() {
+      currentZoom = 1;
+      currentPanX = 0;
+      currentPanY = 0;
+      const svg = $("#target").querySelector("svg");
+      if (svg) {
+        updateTransform(svg);
+        updateZoomDisplay();
+      }
+    }
+
+    // Animation system
+    let animationInterval = null;
+    let isAnimating = false;
+    let animationSequence = [];
+
+    function prepareAnimation(svg) {
+      // Mermaid creates specific structures - find them more accurately
+      const allGroups = Array.from(svg.querySelectorAll("g"));
+      const nodes = [];
+      const edges = [];
+      const nodeMap = new Map();
+      
+      // Find node groups (Mermaid uses g with class containing 'node' or specific IDs)
+      allGroups.forEach(g => {
+        const id = g.id || "";
+        const classes = g.className?.baseVal || g.className || "";
+        
+        // Check if it's a node group
+        if (id.includes("flowchart") && id.includes("node") || 
+            classes.includes("node") ||
+            g.querySelector("rect, circle, polygon, ellipse")) {
+          const rect = g.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            nodes.push(g);
+            nodeMap.set(id || `node-${nodes.length}`, { element: g, index: nodes.length - 1 });
+          }
+        }
+      });
+
+      // Find edge paths (Mermaid uses paths for connections)
+      const paths = Array.from(svg.querySelectorAll("path"));
+      paths.forEach(path => {
+        const d = path.getAttribute("d");
+        const id = path.id || "";
+        const classes = path.className?.baseVal || path.className || "";
+        
+        // Check if it's an edge (has markers or connects nodes)
+        if (d && (id.includes("flowchart") || id.includes("edge") || 
+                  classes.includes("edge") || 
+                  path.getAttribute("marker-end") || 
+                  path.getAttribute("marker-start"))) {
+          edges.push(path);
+        }
+      });
+
+      // Also find lines that might be edges
+      const lines = Array.from(svg.querySelectorAll("line"));
+      lines.forEach(line => {
+        if (line.getAttribute("marker-end") || line.getAttribute("marker-start")) {
+          edges.push(line);
+        }
+      });
+
+      // Build dependency graph by analyzing edge connections
+      const nodeDependencies = new Map();
+      nodes.forEach((node, idx) => {
+        nodeDependencies.set(idx, { in: [], out: [] });
+      });
+
+      // Try to determine edge connections by analyzing path positions
+      edges.forEach((edge, edgeIdx) => {
+        const bbox = edge.getBBox();
+        // Find closest nodes to start and end of edge
+        let startNodeIdx = -1;
+        let endNodeIdx = -1;
+        let minStartDist = Infinity;
+        let minEndDist = Infinity;
+
+        nodes.forEach((node, nodeIdx) => {
+          const nodeBbox = node.getBBox();
+          const startDist = Math.hypot(bbox.x - nodeBbox.x, bbox.y - nodeBbox.y);
+          const endDist = Math.hypot(bbox.x + bbox.width - nodeBbox.x - nodeBbox.width,
+                                     bbox.y + bbox.height - nodeBbox.y - nodeBbox.height);
+          
+          if (startDist < minStartDist) {
+            minStartDist = startDist;
+            startNodeIdx = nodeIdx;
+          }
+          if (endDist < minEndDist) {
+            minEndDist = endDist;
+            endNodeIdx = nodeIdx;
+          }
+        });
+
+        if (startNodeIdx >= 0 && endNodeIdx >= 0 && startNodeIdx !== endNodeIdx) {
+          nodeDependencies.get(endNodeIdx).in.push(startNodeIdx);
+          nodeDependencies.get(startNodeIdx).out.push(endNodeIdx);
+        }
+      });
+
+      // Topological sort for proper reveal order
+      const revealed = new Set();
+      const revealOrder = [];
+      const queue = [];
+
+      // Start with nodes that have no incoming edges
+      nodeDependencies.forEach((deps, idx) => {
+        if (deps.in.length === 0) {
+          queue.push(idx);
+        }
+      });
+
+      // If no root nodes, just use sequential order
+      if (queue.length === 0) {
+        nodes.forEach((_, idx) => queue.push(idx));
+      }
+
+      while (queue.length > 0) {
+        const nodeIdx = queue.shift();
+        if (revealed.has(nodeIdx)) continue;
+        
+        revealed.add(nodeIdx);
+        revealOrder.push(nodeIdx);
+
+        // Add dependent nodes
+        const deps = nodeDependencies.get(nodeIdx);
+        deps.out.forEach(outIdx => {
+          const outDeps = nodeDependencies.get(outIdx);
+          if (outDeps.in.every(inIdx => revealed.has(inIdx))) {
+            queue.push(outIdx);
+          }
+        });
+      }
+
+      // Build animation sequence
+      animationSequence = [];
+      const nodeDelay = 250; // ms between nodes
+      const edgeDelay = 150; // ms between edges
+
+      // Add nodes in topological order with smoother timing
+      revealOrder.forEach((nodeIdx, order) => {
+        const node = nodes[nodeIdx];
+        if (node) {
+          // Use easing for delay spacing - faster at start, slower at end
+          const easedDelay = order * nodeDelay * (1 - order * 0.02);
+          animationSequence.push({
+            type: "node",
+            element: node,
+            delay: easedDelay,
+            index: nodeIdx
+          });
+        }
+      });
+
+      // Add edges after their source nodes are revealed
+      edges.forEach((edge, edgeIdx) => {
+        // Find which nodes this edge connects
+        const bbox = edge.getBBox();
+        let sourceNodeIdx = -1;
+        let targetNodeIdx = -1;
+        let minSourceDist = Infinity;
+        let minTargetDist = Infinity;
+
+        nodes.forEach((node, nodeIdx) => {
+          const nodeBbox = node.getBBox();
+          const sourceDist = Math.hypot(bbox.x - nodeBbox.x, bbox.y - nodeBbox.y);
+          const targetDist = Math.hypot(bbox.x + bbox.width - nodeBbox.x - nodeBbox.width,
+                                       bbox.y + bbox.height - nodeBbox.y - nodeBbox.height);
+          
+          if (sourceDist < minSourceDist) {
+            minSourceDist = sourceDist;
+            sourceNodeIdx = nodeIdx;
+          }
+          if (targetDist < minTargetDist) {
+            minTargetDist = targetDist;
+            targetNodeIdx = nodeIdx;
+          }
+        });
+
+        // Edge appears after source node, before target node
+        const sourceOrder = revealOrder.indexOf(sourceNodeIdx);
+        const targetOrder = revealOrder.indexOf(targetNodeIdx);
+        const edgeOrder = Math.max(sourceOrder, 0) + 0.5; // Between source and target
+        
+        animationSequence.push({
+          type: "edge",
+          element: edge,
+          delay: edgeOrder * nodeDelay + edgeIdx * edgeDelay,
+          index: edgeIdx,
+          sourceIdx: sourceNodeIdx,
+          targetIdx: targetNodeIdx
+        });
+      });
+
+      // Sort by delay
+      animationSequence.sort((a, b) => a.delay - b.delay);
+    }
+
+    function startAnimation() {
+      const svg = $("#target").querySelector("svg");
+      if (!svg || animationSequence.length === 0) {
+        setStatus("No diagram to animate.");
+        return;
+      }
+
+      if (isAnimating) {
+        stopAnimation();
+        return;
+      }
+
+      isAnimating = true;
+      $("#animate-btn").textContent = "Stop";
+      setStatus("Animating...");
+
+      // Reset all elements to hidden with smooth prep
+      animationSequence.forEach(item => {
+        if (item.type === "node") {
+          item.element.style.opacity = "0";
+          item.element.style.transform = "scale(0.3) translateY(20px)";
+          item.element.style.filter = "blur(8px)";
+          item.element.style.transition = "none";
+          item.element.style.willChange = "opacity, transform, filter";
+          // Hide all children
+          item.element.querySelectorAll("*").forEach(child => {
+            child.style.opacity = "0";
+            child.style.transition = "none";
+          });
+        } else if (item.type === "edge") {
+          const length = item.element.getTotalLength() || 1000;
+          item.element.style.opacity = "0";
+          item.element.style.strokeDasharray = length;
+          item.element.style.strokeDashoffset = length;
+          item.element.style.transition = "none";
+          item.element.style.willChange = "opacity, stroke-dashoffset";
+          item.element.style.filter = "blur(2px)";
+        }
+      });
+
+      // Calculate total animation duration
+      const maxDelay = Math.max(...animationSequence.map(item => item.delay));
+      const totalDuration = maxDelay + 1000;
+
+      let startTime = null;
+      const revealed = new Set();
+      let animationFrameId = null;
+
+      function animateStep(timestamp) {
+        if (!isAnimating) {
+          if (animationFrameId) cancelAnimationFrame(animationFrameId);
+          return;
+        }
+
+        if (!startTime) startTime = timestamp;
+        const elapsed = timestamp - startTime;
+
+        // Reveal all items that should be visible at this time
+        animationSequence.forEach((item, idx) => {
+          if (item.delay <= elapsed && !revealed.has(idx)) {
+            revealed.add(idx);
+            
+            if (item.type === "node") {
+              // Smooth node reveal with multiple stages
+              item.element.style.transition = "opacity 0.8s cubic-bezier(0.34, 1.56, 0.64, 1), transform 0.8s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.6s ease-out";
+              item.element.style.opacity = "1";
+              item.element.style.transform = "scale(1) translateY(0px)";
+              item.element.style.filter = "blur(0px)";
+              
+              // Stagger children reveal for extra smoothness
+              const children = Array.from(item.element.querySelectorAll("*"));
+              children.forEach((child, childIdx) => {
+                setTimeout(() => {
+                  child.style.transition = `opacity 0.5s cubic-bezier(0.4, 0, 0.2, 1) ${childIdx * 0.03}s`;
+                  child.style.opacity = "1";
+                }, 150 + childIdx * 20);
+              });
+            } else if (item.type === "edge") {
+              const length = item.element.getTotalLength() || 1000;
+              // Smooth edge drawing with easing
+              item.element.style.transition = "opacity 0.4s cubic-bezier(0.4, 0, 0.2, 1), stroke-dashoffset 1.2s cubic-bezier(0.4, 0, 0.2, 1), filter 0.5s ease-out";
+              item.element.style.opacity = "1";
+              item.element.style.strokeDashoffset = "0";
+              item.element.style.filter = "blur(0px)";
+              
+              // Add a subtle glow effect during drawing
+              const originalFilter = item.element.style.filter;
+              item.element.style.filter = "drop-shadow(0 0 3px rgba(0,245,255,0.6)) blur(0px)";
+              setTimeout(() => {
+                item.element.style.filter = originalFilter;
+              }, 1200);
+            }
+          } else if (item.delay <= elapsed && revealed.has(idx)) {
+            // Continue animating for items in progress
+            if (item.type === "node") {
+              const progress = Math.min(1, (elapsed - item.delay) / 800);
+              if (progress < 1) {
+                const easeOut = 1 - Math.pow(1 - progress, 3);
+                const scale = 0.3 + (0.7 * easeOut);
+                const blur = 8 * (1 - easeOut);
+                item.element.style.transform = `scale(${scale}) translateY(${20 * (1 - easeOut)}px)`;
+                item.element.style.filter = `blur(${blur}px)`;
+              }
+            }
+          }
+        });
+
+        if (elapsed >= totalDuration) {
+          // Smooth fade out before loop
+          const fadeOutDuration = 800;
+          const fadeStart = totalDuration;
+          if (elapsed < fadeStart + fadeOutDuration) {
+            const fadeProgress = (elapsed - fadeStart) / fadeOutDuration;
+            const opacity = 1 - fadeProgress;
+            animationSequence.forEach(item => {
+              if (item.type === "node") {
+                item.element.style.opacity = opacity;
+                item.element.style.transform = `scale(${1 - fadeProgress * 0.2}) translateY(${fadeProgress * 10}px)`;
+              } else if (item.type === "edge") {
+                item.element.style.opacity = opacity;
+              }
+            });
+          } else {
+            // Reset and loop
+            if (isAnimating) {
+              revealed.clear();
+              startTime = null;
+              animationSequence.forEach(item => {
+                if (item.type === "node") {
+                  item.element.style.opacity = "0";
+                  item.element.style.transform = "scale(0.3) translateY(20px)";
+                  item.element.style.filter = "blur(8px)";
+                  item.element.style.transition = "none";
+                  item.element.querySelectorAll("*").forEach(child => {
+                    child.style.opacity = "0";
+                    child.style.transition = "none";
+                  });
+                } else if (item.type === "edge") {
+                  const length = item.element.getTotalLength() || 1000;
+                  item.element.style.opacity = "0";
+                  item.element.style.strokeDasharray = length;
+                  item.element.style.strokeDashoffset = length;
+                  item.element.style.transition = "none";
+                  item.element.style.filter = "blur(2px)";
+                }
+              });
+              // Small delay before restart
+              setTimeout(() => {
+                if (isAnimating) startTime = null;
+              }, 300);
+            }
+          }
+        }
+
+        animationFrameId = requestAnimationFrame(animateStep);
+      }
+
+      animationFrameId = requestAnimationFrame(animateStep);
+    }
+
+    function stopAnimation() {
+      isAnimating = false;
+      if (animationInterval) {
+        clearTimeout(animationInterval);
+        animationInterval = null;
+      }
+      $("#animate-btn").textContent = "Animate";
+      
+      // Smoothly show all elements
+      const svg = $("#target").querySelector("svg");
+      if (svg) {
+        svg.querySelectorAll("*").forEach((el, idx) => {
+          el.style.transition = `opacity 0.4s cubic-bezier(0.4, 0, 0.2, 1) ${idx * 0.01}s, transform 0.4s cubic-bezier(0.4, 0, 0.2, 1) ${idx * 0.01}s, filter 0.3s ease-out`;
+          el.style.opacity = "1";
+          el.style.transform = "scale(1) translateY(0px)";
+          el.style.filter = "blur(0px)";
+          el.style.willChange = "auto";
+          if (el.style.strokeDashoffset) {
+            el.style.strokeDashoffset = "0";
+          }
+        });
+      }
+      setStatus("Animation stopped.");
+    }
+
     window.addEventListener("DOMContentLoaded", () => {
       // Populate presets dropdown
       const select = $("#preset");
@@ -189,7 +731,11 @@
       });
 
       $("#preset").addEventListener("change", (e) => loadPreset(e.target.value));
-      $("#render").addEventListener("click", render);
+      $("#render").addEventListener("click", () => { stopAnimation(); render(); });
+      $("#zoom-in").addEventListener("click", zoomIn);
+      $("#zoom-out").addEventListener("click", zoomOut);
+      $("#zoom-reset").addEventListener("click", resetZoom);
+      $("#animate-btn").addEventListener("click", startAnimation);
       $("#copylink").addEventListener("click", async () => {
         // Encode diagram in URL hash for easy sharing
         const code = $("#code").value;
@@ -337,6 +883,28 @@
       white-space:nowrap;
     }
 
+    .zoom-controls{
+      display:flex;
+      gap:6px;
+      align-items:center;
+      padding:0 8px;
+      border-left:1px solid rgba(0,245,255,0.25);
+      border-right:1px solid rgba(255,61,242,0.25);
+    }
+    .zoom-controls button{
+      min-width:28px;
+      padding:6px 8px;
+      font-size:14px;
+      font-weight:bold;
+    }
+    .zoom-display{
+      font-size:11px;
+      color:var(--text2);
+      min-width:45px;
+      text-align:center;
+      letter-spacing:0.06em;
+    }
+
     main{
       height:100%;
       display:grid;
@@ -438,10 +1006,21 @@
 
     #target{
       padding:12px;
-      overflow:auto;
+      overflow:hidden;
       height:100%;
       position:relative;
       z-index:1;
+      user-select:none;
+    }
+    #target svg{
+      transition: transform 0.1s ease-out;
+      will-change: transform;
+    }
+    #target svg *{
+      transition: opacity 0.4s cubic-bezier(0.4, 0, 0.2, 1), transform 0.4s cubic-bezier(0.4, 0, 0.2, 1), filter 0.3s ease-out;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+      transform-style: preserve-3d;
     }
 
     /* Make Mermaid diagrams look crisp and glowy */
@@ -480,6 +1059,13 @@
       <div class="controls">
         <select id="preset" title="Presets"></select>
         <button id="render" title="Render">Render</button>
+        <div class="zoom-controls">
+          <button id="zoom-out" title="Zoom Out">−</button>
+          <span id="zoom-display" class="zoom-display">100%</span>
+          <button id="zoom-in" title="Zoom In">+</button>
+          <button id="zoom-reset" title="Reset Zoom">⌂</button>
+        </div>
+        <button id="animate-btn" title="Animate diagram build">Animate</button>
         <button id="copylink" title="Copy sharable URL">Copy URL</button>
         <div id="status">Idle.</div>
       </div>
