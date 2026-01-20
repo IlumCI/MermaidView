@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cyberpunk Mermaid Renderer</title>
+
+  <!-- Mermaid (ESM) -->
+  <script type="module">
+    import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs";
+
+    // Cyberpunk Mermaid theme via themeVariables.
+    // Mermaid uses these to paint nodes, borders, text, arrows, etc.
+    const CYBER = {
+      darkMode: true,
+      theme: "base",
+      securityLevel: "strict",
+      fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace",
+
+      themeVariables: {
+        // Core palette
+        background: "#070814",
+        primaryColor: "#0b1024",
+        primaryTextColor: "#c7d2fe",
+        primaryBorderColor: "#00f5ff",
+
+        secondaryColor: "#101a3a",
+        secondaryTextColor: "#e9d5ff",
+        secondaryBorderColor: "#ff3df2",
+
+        tertiaryColor: "#0d0f1f",
+        tertiaryTextColor: "#e5e7eb",
+        tertiaryBorderColor: "#7c3aed",
+
+        // Lines / arrows / edges
+        lineColor: "#00f5ff",
+        edgeLabelBackground: "#070814",
+
+        // General text
+        textColor: "#c7d2fe",
+
+        // Flowchart specifics
+        mainBkg: "#0b1024",
+        nodeBkg: "#0b1024",
+        nodeBorder: "#00f5ff",
+        clusterBkg: "#06071a",
+        clusterBorder: "#ff3df2",
+        titleColor: "#f0abfc",
+
+        // Sequence diagram
+        actorBkg: "#0b1024",
+        actorBorder: "#00f5ff",
+        actorTextColor: "#c7d2fe",
+        signalColor: "#00f5ff",
+        signalTextColor: "#c7d2fe",
+        labelBoxBkgColor: "#070814",
+        labelBoxBorderColor: "#ff3df2",
+        labelTextColor: "#e9d5ff",
+        noteBkgColor: "#0b1024",
+        noteBorderColor: "#ff3df2",
+
+        // Gantt
+        sectionBkgColor: "#0b1024",
+        sectionBkgColor2: "#101a3a",
+        taskBkgColor: "#0b1024",
+        taskBorderColor: "#00f5ff",
+        taskTextColor: "#c7d2fe",
+        activeTaskBkgColor: "#101a3a",
+        activeTaskBorderColor: "#ff3df2",
+        gridColor: "#2b2f55",
+        todayLineColor: "#ff3df2",
+
+        // State diagrams
+        stateLabelColor: "#c7d2fe",
+
+        // ER / Class-ish
+        relationLabelColor: "#e9d5ff",
+      },
+    };
+
+    mermaid.initialize(CYBER);
+
+    // UI helpers
+    const $ = (sel) => document.querySelector(sel);
+
+    const presets = {
+      "Flowchart (CR-CA pipeline)": `flowchart LR
+  A[Intent] --> B[Discovery]
+  B --> C[Fetch]
+  C --> D[Extract]
+  D --> E[Score]
+  E --> F[(EvidencePacket)]
+  B -->|fallback| C
+  D -->|cascade| D1[trafilatura]
+  D -->|fallback| D2[newspaper3k]
+  D -->|tertiary| D3[readability-lxml]
+`,
+      "Sequence (Agent loop)": `sequenceDiagram
+  autonumber
+  participant U as User
+  participant A as Agent
+  participant W as Web
+  U->>A: Ask question
+  A->>W: Search + fetch sources
+  W-->>A: Pages + metadata
+  A->>A: Extract, score, cite
+  A-->>U: Answer with evidence
+`,
+      "Class diagram": `classDiagram
+  class Agent {
+    +perceive()
+    +reason()
+    +plan()
+    +act()
+    +reflect()
+  }
+  class EvidencePacket {
+    +sources[]
+    +scores[]
+    +snippets[]
+  }
+  Agent --> EvidencePacket
+`,
+      "ER diagram": `erDiagram
+  USER ||--o{ QUERY : issues
+  QUERY ||--o{ EVIDENCE : produces
+  EVIDENCE }o--|| SOURCE : from
+  SOURCE {
+    string url
+    string domain
+    date published_at
+  }
+`,
+    };
+
+    function setStatus(msg) {
+      $("#status").textContent = msg;
+    }
+
+    async function render() {
+      const code = $("#code").value.trim();
+      const target = $("#target");
+
+      // wipe existing
+      target.innerHTML = "";
+
+      if (!code) {
+        setStatus("No diagram code.");
+        return;
+      }
+
+      // Create a fresh container each render to avoid Mermaid caching oddities
+      const id = "mmd-" + crypto.randomUUID();
+      const container = document.createElement("div");
+      container.className = "mermaid";
+      container.id = id;
+      container.textContent = code;
+      target.appendChild(container);
+
+      try {
+        setStatus("Rendering…");
+        await mermaid.run({ querySelector: `#${id}` });
+
+        // After render, apply a subtle SVG glow filter for extra cyberpunk spice
+        const svg = target.querySelector("svg");
+        if (svg) {
+          svg.classList.add("neon-svg");
+        }
+        setStatus("Rendered.");
+      } catch (err) {
+        console.error(err);
+        setStatus("Render error. Check syntax.");
+      }
+    }
+
+    function loadPreset(name) {
+      $("#code").value = presets[name] ?? "";
+      render();
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      // Populate presets dropdown
+      const select = $("#preset");
+      Object.keys(presets).forEach((k) => {
+        const opt = document.createElement("option");
+        opt.value = k;
+        opt.textContent = k;
+        select.appendChild(opt);
+      });
+
+      $("#preset").addEventListener("change", (e) => loadPreset(e.target.value));
+      $("#render").addEventListener("click", render);
+      $("#copylink").addEventListener("click", async () => {
+        // Encode diagram in URL hash for easy sharing
+        const code = $("#code").value;
+        const encoded = btoa(unescape(encodeURIComponent(code)));
+        location.hash = encoded;
+        await navigator.clipboard.writeText(location.href);
+        setStatus("Sharable URL copied.");
+      });
+
+      // Load from URL hash if present
+      if (location.hash.length > 1) {
+        try {
+          const encoded = location.hash.slice(1);
+          const decoded = decodeURIComponent(escape(atob(encoded)));
+          $("#code").value = decoded;
+          setStatus("Loaded from URL.");
+        } catch {
+          setStatus("Bad URL payload.");
+        }
+        render();
+      } else {
+        // Default preset
+        $("#preset").value = Object.keys(presets)[0];
+        loadPreset(Object.keys(presets)[0]);
+      }
+
+      // Ctrl+Enter to render
+      $("#code").addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") render();
+      });
+    });
+  </script>
+
+  <style>
+    :root{
+      --bg0:#050611;
+      --bg1:#070814;
+      --panel:#0b1024;
+      --panel2:#101a3a;
+
+      --cyan:#00f5ff;
+      --magenta:#ff3df2;
+      --violet:#7c3aed;
+
+      --text:#c7d2fe;
+      --text2:#e9d5ff;
+      --muted:#93a4ff;
+
+      --border: rgba(0,245,255,0.55);
+      --border2: rgba(255,61,242,0.55);
+      --shadowC: rgba(0,245,255,0.22);
+      --shadowM: rgba(255,61,242,0.18);
+    }
+
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{
+      margin:0;
+      color:var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      background:
+        radial-gradient(1200px 800px at 20% 10%, rgba(255,61,242,0.12), transparent 60%),
+        radial-gradient(1000px 700px at 85% 20%, rgba(0,245,255,0.10), transparent 60%),
+        radial-gradient(900px 600px at 50% 90%, rgba(124,58,237,0.10), transparent 60%),
+        linear-gradient(180deg, var(--bg0), var(--bg1));
+      overflow:hidden;
+    }
+
+    .wrap{
+      height:100%;
+      display:grid;
+      grid-template-rows:auto 1fr;
+    }
+
+    header{
+      display:flex;
+      gap:12px;
+      align-items:center;
+      padding:14px 16px;
+      border-bottom:1px solid var(--border);
+      background:linear-gradient(180deg, rgba(11,16,36,0.92), rgba(11,16,36,0.65));
+      box-shadow: 0 12px 40px rgba(0,0,0,0.45);
+    }
+
+    .title{
+      display:flex;
+      flex-direction:column;
+      gap:2px;
+      min-width:260px;
+    }
+    .title h1{
+      font-size:14px;
+      margin:0;
+      letter-spacing:0.14em;
+      text-transform:uppercase;
+      color:var(--text2);
+      text-shadow: 0 0 12px rgba(255,61,242,0.35);
+    }
+    .title .sub{
+      font-size:12px;
+      color:var(--muted);
+      letter-spacing:0.06em;
+    }
+
+    .controls{
+      display:flex;
+      gap:10px;
+      flex-wrap:wrap;
+      align-items:center;
+      margin-left:auto;
+    }
+
+    select, button{
+      appearance:none;
+      border:1px solid var(--border);
+      background:linear-gradient(180deg, rgba(16,26,58,0.75), rgba(11,16,36,0.55));
+      color:var(--text);
+      padding:9px 10px;
+      border-radius:12px;
+      box-shadow:
+        0 0 0 1px rgba(255,61,242,0.12) inset,
+        0 10px 30px rgba(0,0,0,0.35),
+        0 0 18px var(--shadowC);
+      transition: transform .08s ease, border-color .2s ease;
+      font-size:12px;
+      letter-spacing:0.04em;
+    }
+    button{
+      cursor:pointer;
+      border-color: var(--border2);
+      box-shadow:
+        0 0 0 1px rgba(0,245,255,0.12) inset,
+        0 10px 30px rgba(0,0,0,0.35),
+        0 0 18px var(--shadowM);
+    }
+    button:active{ transform: translateY(1px); }
+    select:hover, button:hover{
+      border-color: rgba(255,255,255,0.25);
+    }
+
+    #status{
+      font-size:12px;
+      color:var(--muted);
+      padding-left:6px;
+      white-space:nowrap;
+    }
+
+    main{
+      height:100%;
+      display:grid;
+      grid-template-columns: 420px 1fr;
+      gap:14px;
+      padding:14px;
+    }
+
+    .panel{
+      height:100%;
+      border-radius:18px;
+      border:1px solid var(--border);
+      background: linear-gradient(180deg, rgba(11,16,36,0.78), rgba(7,8,20,0.78));
+      box-shadow:
+        0 0 0 1px rgba(255,61,242,0.10) inset,
+        0 18px 60px rgba(0,0,0,0.55),
+        0 0 22px rgba(0,245,255,0.12);
+      overflow:hidden;
+      position:relative;
+    }
+
+    .panel::before{
+      content:"";
+      position:absolute;
+      inset:-2px;
+      background:
+        linear-gradient(90deg, transparent, rgba(0,245,255,0.22), transparent),
+        linear-gradient(180deg, transparent, rgba(255,61,242,0.18), transparent);
+      filter: blur(14px);
+      opacity:0.65;
+      pointer-events:none;
+    }
+
+    .editor{
+      display:flex;
+      flex-direction:column;
+    }
+    .editor .bar{
+      padding:10px 12px;
+      display:flex;
+      gap:10px;
+      align-items:center;
+      border-bottom:1px solid rgba(0,245,255,0.25);
+      position:relative;
+      z-index:1;
+    }
+    .tag{
+      font-size:11px;
+      letter-spacing:0.12em;
+      text-transform:uppercase;
+      color:var(--text2);
+      padding:6px 8px;
+      border-radius:999px;
+      border:1px solid rgba(255,61,242,0.35);
+      background: rgba(255,61,242,0.08);
+      box-shadow: 0 0 18px rgba(255,61,242,0.20);
+    }
+    .hint{
+      font-size:12px;
+      color:var(--muted);
+      margin-left:auto;
+    }
+
+    textarea{
+      width:100%;
+      height:100%;
+      resize:none;
+      border:0;
+      outline:none;
+      background:transparent;
+      color:var(--text);
+      padding:12px;
+      line-height:1.45;
+      font-size:12px;
+      position:relative;
+      z-index:1;
+    }
+    textarea::selection{
+      background: rgba(0,245,255,0.25);
+    }
+
+    .viewer{
+      display:flex;
+      flex-direction:column;
+    }
+    .viewer .bar{
+      padding:10px 12px;
+      display:flex;
+      align-items:center;
+      border-bottom:1px solid rgba(255,61,242,0.25);
+      position:relative;
+      z-index:1;
+    }
+    .viewer .bar .tag{
+      border-color: rgba(0,245,255,0.35);
+      background: rgba(0,245,255,0.08);
+      box-shadow: 0 0 18px rgba(0,245,255,0.20);
+    }
+
+    #target{
+      padding:12px;
+      overflow:auto;
+      height:100%;
+      position:relative;
+      z-index:1;
+    }
+
+    /* Make Mermaid diagrams look crisp and glowy */
+    .neon-svg{
+      filter: drop-shadow(0 0 8px rgba(0,245,255,0.22))
+              drop-shadow(0 0 14px rgba(255,61,242,0.12));
+    }
+
+    /* Scrollbar cyberpunkification (webkit) */
+    #target::-webkit-scrollbar, textarea::-webkit-scrollbar{ width:10px; height:10px; }
+    #target::-webkit-scrollbar-thumb, textarea::-webkit-scrollbar-thumb{
+      background: linear-gradient(180deg, rgba(0,245,255,0.65), rgba(255,61,242,0.55));
+      border-radius:999px;
+      border:2px solid rgba(7,8,20,0.9);
+    }
+    #target::-webkit-scrollbar-track, textarea::-webkit-scrollbar-track{
+      background: rgba(7,8,20,0.45);
+    }
+
+    /* Responsive */
+    @media (max-width: 980px){
+      body{ overflow:auto; }
+      main{ grid-template-columns: 1fr; grid-template-rows: 420px 1fr; }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="wrap">
+    <header>
+      <div class="title">
+        <h1>Mermaid Renderer</h1>
+        <div class="sub">Cyberpunk theme • Ctrl+Enter to render</div>
+      </div>
+
+      <div class="controls">
+        <select id="preset" title="Presets"></select>
+        <button id="render" title="Render">Render</button>
+        <button id="copylink" title="Copy sharable URL">Copy URL</button>
+        <div id="status">Idle.</div>
+      </div>
+    </header>
+
+    <main>
+      <section class="panel editor">
+        <div class="bar">
+          <span class="tag">Editor</span>
+          <span class="hint">Paste Mermaid code here</span>
+        </div>
+        <textarea id="code" spellcheck="false"></textarea>
+      </section>
+
+      <section class="panel viewer">
+        <div class="bar">
+          <span class="tag">Preview</span>
+        </div>
+        <div id="target"></div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
